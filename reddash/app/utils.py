@@ -38,11 +38,15 @@ from wtforms import Field, FormField, SelectFieldBase
 try:
     # WTForms >= 3.3: `iter_choices`/`iter_groups` must yield `Choice`s, and `choices` are
     # declared with `SelectChoice`s. Raw tuples are deprecated there and removed in 3.4.
-    from wtforms.fields.choices import Choice as _make_choice
-    from wtforms.fields.choices import SelectChoice as _SelectChoice
+    from wtforms.fields.choices import Choice, SelectChoice
 except ImportError:  # WTForms < 3.3: plain `(value, label[, selected], render_kw)` tuples.
-    _make_choice = lambda *args: args
-    _SelectChoice = None
+    Choice = SelectChoice = None
+
+
+def _make_choice(*args: typing.Any) -> typing.Any:
+    """Build what `iter_choices`/`iter_groups` must yield with the installed WTForms."""
+    return args if Choice is None else Choice(*args)
+
 
 settings.configure()
 from django_user_agents.utils import get_user_agent
@@ -63,9 +67,9 @@ def select_choices(
     pairs: typing.Iterable[tuple[str, str]],
 ) -> list[typing.Any]:
     """Build the `choices` of a WTForms select field from `(value, label)` pairs."""
-    if _SelectChoice is None:
+    if SelectChoice is None:
         return [tuple(pair) for pair in pairs]
-    return [_SelectChoice(value, label) for value, label in pairs]
+    return [SelectChoice(value, label) for value, label in pairs]
 
 
 WS_URL = "ws://localhost:"
