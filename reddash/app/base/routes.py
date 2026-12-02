@@ -27,7 +27,13 @@ from flask_wtf.file import FileField
 from markupsafe import Markup
 
 from reddash.app.app import app
-from reddash.app.utils import AVAILABLE_COLORS, User, get_result, humanize_timedelta
+from reddash.app.utils import (
+    AVAILABLE_COLORS,
+    User,
+    get_result,
+    humanize_timedelta,
+    select_choices,
+)
 
 from . import blueprint
 
@@ -317,13 +323,13 @@ class GuildSettingsForm(FlaskForm):
                 field.render_kw = {"disabled": True}
         self.bot_nickname.default = guild["settings"]["bot_nickname"]
         self.prefixes.default = ";;|;;".join(guild["settings"]["prefixes"])
-        self.admin_roles.choices = [
+        self.admin_roles.choices = select_choices(
             (str(role["id"]), f"{role['name']} ({role['id']})") for role in guild["roles"][1:]
-        ]
+        )
         self.admin_roles.default = [str(role["id"]) for role in guild["settings"]["admin_roles"]]
-        self.mod_roles.choices = [
+        self.mod_roles.choices = select_choices(
             (str(role["id"]), f"{role['name']} ({role['id']})") for role in guild["roles"][1:]
-        ]
+        )
         self.mod_roles.default = [str(role["id"]) for role in guild["settings"]["mod_roles"]]
         self.ignored.default = self.ignored.checked = guild["settings"]["ignored"]
         available_commands = []
@@ -345,7 +351,7 @@ class GuildSettingsForm(FlaskForm):
                     return _subs
 
                 check_subs(command["subs"])
-        self.disabled_commands.choices = sorted(available_commands)
+        self.disabled_commands.choices = select_choices(sorted(available_commands))
         self.disabled_commands.default = guild["settings"]["disabled_commands"].copy()
         self.embeds.default = self.embeds.checked = guild["settings"]["embeds"]
         self.use_bot_color.default = self.use_bot_color.checked = guild["settings"]["use_bot_color"]
@@ -772,9 +778,9 @@ class DashboardSettingsForm(FlaskForm):
         self.default_color.default = settings["default_color"]
         self.default_background_theme.default = settings["default_background_theme"]
         self.default_sidenav_theme.default = settings["default_sidenav_theme"]
-        self.disabled_third_parties.choices = [
+        self.disabled_third_parties.choices = select_choices(
             (third_party, third_party) for third_party in app.variables["third_parties"]
-        ]
+        )
         self.disabled_third_parties.default = settings["disabled_third_parties"].copy()
 
     title: wtforms.StringField = wtforms.StringField(_("Title:"))
@@ -786,17 +792,17 @@ class DashboardSettingsForm(FlaskForm):
     support_server: wtforms.URLField = wtforms.URLField(_("Support Server URL:"))
     default_color: wtforms.SelectField = wtforms.SelectField(
         _("Default Color:"),
-        choices=[(color, color.capitalize()) for color in AVAILABLE_COLORS],
+        choices=select_choices((color, color.capitalize()) for color in AVAILABLE_COLORS),
         validators=[wtforms.validators.InputRequired()],
     )
     default_background_theme: wtforms.SelectField = wtforms.SelectField(
         _("Default Background Theme:"),
-        choices=[("white", "White"), ("dark", "Dark")],
+        choices=select_choices([("white", "White"), ("dark", "Dark")]),
         validators=[wtforms.validators.InputRequired()],
     )
     default_sidenav_theme: wtforms.SelectField = wtforms.SelectField(
         _("Default Sidenav Theme:"),
-        choices=[("white", "White"), ("dark", "Dark")],
+        choices=select_choices([("white", "White"), ("dark", "Dark")]),
         validators=[wtforms.validators.InputRequired()],
     )
     disabled_third_parties: wtforms.SelectMultipleField = wtforms.SelectMultipleField(
@@ -830,7 +836,7 @@ class BotSettingsForm(FlaskForm):
                     return _subs
 
                 check_subs(command["subs"])
-        self.disabled_commands.choices = sorted(available_commands)
+        self.disabled_commands.choices = select_choices(sorted(available_commands))
         self.disabled_commands.default = settings["disabled_commands"].copy()
         self.disabled_command_msg.default = settings["disabled_command_msg"]
         self.description.default = settings["description"]
