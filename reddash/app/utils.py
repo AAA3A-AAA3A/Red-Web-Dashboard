@@ -35,6 +35,19 @@ from pygments.formatters import HtmlFormatter
 from pygments.lexers import Python3TracebackLexer, get_lexer_by_name
 from wtforms import Field, FormField, SelectFieldBase
 
+try:
+    # WTForms >= 3.3: `iter_choices`/`iter_groups` must yield `Choice`s, and `choices` are
+    # declared with `SelectChoice`s. Raw tuples are deprecated there and removed in 3.4.
+    from wtforms.fields.choices import Choice, SelectChoice
+except ImportError:  # WTForms < 3.3: plain `(value, label[, selected], render_kw)` tuples.
+    Choice = SelectChoice = None
+
+
+def _make_choice(*args: typing.Any) -> typing.Any:
+    """Build what `iter_choices`/`iter_groups` must yield with the installed WTForms."""
+    return args if Choice is None else Choice(*args)
+
+
 settings.configure()
 from django_user_agents.utils import get_user_agent
 
@@ -48,6 +61,16 @@ AVAILABLE_COLORS: list[str] = [
 ]
 
 app: Flask = None
+
+
+def select_choices(
+    pairs: typing.Iterable[tuple[str, str]],
+) -> list[typing.Any]:
+    """Build the `choices` of a WTForms select field from `(value, label)` pairs."""
+    if SelectChoice is None:
+        return [tuple(pair) for pair in pairs]
+    return [SelectChoice(value, label) for value, label in pairs]
+
 
 WS_URL = "ws://localhost:"
 WS_EXCEPTIONS = (
@@ -334,7 +357,9 @@ def register_extensions(_app: Flask) -> None:
         g.csrf_valid = False
 
     app.csrf_protect.protect = protect
-    initial_init_field = Field.__init__
+    # Always wrap the pristine `__init__`: stacking this patch makes `_value` call itself forever.
+    initial_init_field = getattr(Field, "_reddash_initial_init", Field.__init__)
+    Field._reddash_initial_init = initial_init_field
 
     def init_field(field, *args, **kwargs):
         initial_init_field(field, *args, **kwargs)
@@ -351,23 +376,36 @@ def register_extensions(_app: Flask) -> None:
             )
         )
         if isinstance(field, SelectFieldBase):
-            old_choices_generator = field._choices_generator
+            # `iter_choices` and `iter_groups` are the methods the `Select`/`Radio` widgets call,
+            # in WTForms 3.2 (plain tuples) as well as 3.3+ (`Choice` named tuples), so they are
+            # wrapped rather than the private `_choices_generator`, which 3.3 removed.
+            def clean_choice(choice):
+                value, label, selected, render_kw = choice
+                return _make_choice(
+                    bleach.clean(value, tags=[], strip=False) if value is not None else None,
+                    bleach.clean(label, tags=[], strip=False),
+                    selected
+                    or (
+                        field.coerce(value) == field._value()
+                        if not isinstance(field._value(), list)
+                        else field.coerce(value) in field._value()
+                    ),
+                    render_kw,
+                )
 
-            def _choices_generator(choices):
-                for value, label, selected, render_kw in old_choices_generator(choices):
-                    yield (
-                        bleach.clean(value, tags=[], strip=False) if value is not None else None,
-                        bleach.clean(label, tags=[], strip=False),
-                        selected
-                        or (
-                            field.coerce(value) == field._value()
-                            if not isinstance(field._value(), list)
-                            else field.coerce(value) in field._value()
-                        ),
-                        render_kw,
-                    )
+            old_iter_choices = field.iter_choices
+            old_iter_groups = field.iter_groups
 
-            field._choices_generator = _choices_generator
+            def iter_choices():
+                for choice in old_iter_choices():
+                    yield clean_choice(choice)
+
+            def iter_groups():
+                for group, choices in old_iter_groups():
+                    yield group, [clean_choice(choice) for choice in choices]
+
+            field.iter_choices = iter_choices
+            field.iter_groups = iter_groups
         elif isinstance(field, (FileField, MultipleFileField)):
             if (
                 file_allowed := next(
@@ -658,8 +696,9 @@ def add_constants(app: Flask) -> None:
         variables["safelocales"] = json.dumps(app.config["LOCALE_DICT"])
         variables["selectedlocale"] = session.get("lang_code")
         variables["sidenav"] = process_sidenav()
-        uptime = dt.datetime.fromtimestamp(app.variables["stats"]["uptime"])
-        utc_now = dt.datetime.utcnow().replace(second=0, microsecond=0)
+        # Both are timezone-aware UTC, so the difference doesn't depend on the server's timezone.
+        uptime = dt.datetime.fromtimestamp(app.variables["stats"]["uptime"], tz=dt.timezone.utc)
+        utc_now = dt.datetime.now(tz=dt.timezone.utc).replace(second=0, microsecond=0)
         real_timedelta = utc_now - uptime
         timedelta: dt.timedelta = utc_now - uptime.replace(
             hour=utc_now.hour if real_timedelta > dt.timedelta(days=30) else uptime.hour,
